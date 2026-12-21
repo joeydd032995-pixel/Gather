@@ -113,8 +113,9 @@ async fn artifact(pool: &sqlx::PgPool, kind: &str, name: &str) -> Uuid {
 async fn unit(pool: &sqlx::PgPool, text: &str, artifact_id: Uuid, image_id: Option<Uuid>) -> Uuid {
     let hash = hex::encode(Sha256::digest(text.as_bytes()));
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO atomic_units (kind, statement, statement_hash, extraction_method)
-         VALUES ('fact', $1, $2, 'manual') RETURNING id",
+        "INSERT INTO atomic_units (kind, statement, statement_hash, extraction_method,
+                                  contradiction_scanned_at)
+         VALUES ('fact', $1, $2, 'manual', now()) RETURNING id",
     )
     .bind(text)
     .bind(hash)
@@ -126,7 +127,7 @@ async fn unit(pool: &sqlx::PgPool, text: &str, artifact_id: Uuid, image_id: Opti
         None
     } else {
         let doc: Uuid = sqlx::query_scalar(
-            "INSERT INTO documents (artifact_id) VALUES ($1)
+            "INSERT INTO documents (artifact_id, extraction_status) VALUES ($1, 'completed')
              ON CONFLICT (artifact_id) DO UPDATE SET artifact_id = EXCLUDED.artifact_id
              RETURNING id",
         )
@@ -143,8 +144,8 @@ async fn unit(pool: &sqlx::PgPool, text: &str, artifact_id: Uuid, image_id: Opti
         .unwrap();
         Some(
             sqlx::query_scalar(
-                "INSERT INTO document_segments (document_id, seq, content, content_hash)
-                 VALUES ($1, $2, $3, $4) RETURNING id",
+                "INSERT INTO document_segments (document_id, seq, content, content_hash, units_extracted_at)
+                 VALUES ($1, $2, $3, $4, now()) RETURNING id",
             )
             .bind(doc)
             .bind(seq)
@@ -293,7 +294,7 @@ async fn scoped_retrieval_and_every_negative() {
     let proj_b = project_with(&pool, &format!("{w}B"), doc_b).await;
     project_with(&pool, &format!("{w}R"), doc_r).await;
     let image_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO images (artifact_id, ocr_text) VALUES ($1, 'ocr text') RETURNING id",
+        "INSERT INTO images (artifact_id, ocr_text, ocr_status) VALUES ($1, 'ocr text', 'completed') RETURNING id",
     )
     .bind(photo)
     .fetch_one(&pool)
@@ -597,4 +598,174 @@ async fn disabled_without_a_desktop_token() {
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
     assert_eq!(body["error"]["code"], "agent_access_disabled");
+}
+
+/// Regressions for review findings: grant-limited provenance, ranking past
+/// out-of-scope hits, honest audit history, and expiry of approved pairings.
+#[tokio::test]
+async fn review_regressions() {
+    let _g = LOCK.lock().await;
+    let Some(state) = test_state(Some(DESKTOP)).await else {
+        return;
+    };
+    let pool = state.pool.clone();
+    let w = format!("zq{}", Uuid::new_v4().simple());
+    clean(&pool, &w).await;
+    let app = routes::build_router(state);
+
+    let doc_a = artifact(&pool, "document_text", &format!("{w}a.md")).await;
+    let doc_b = artifact(&pool, "document_text", &format!("{w}b.md")).await;
+    let proj_a = project_with(&pool, &format!("{w}A"), doc_a).await;
+    project_with(&pool, &format!("{w}B"), doc_b).await;
+
+    // One unit sourced from BOTH projects. Its text appears once; the other
+    // project's source quote is a distinct secret.
+    let shared = unit(&pool, &format!("{w} shared fact"), doc_a, None).await;
+    let doc_seg: Uuid = sqlx::query_scalar(
+        "INSERT INTO documents (artifact_id, extraction_status) VALUES ($1, 'completed')
+         ON CONFLICT (artifact_id) DO UPDATE SET artifact_id = EXCLUDED.artifact_id RETURNING id",
+    )
+    .bind(doc_b)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let seg: Uuid = sqlx::query_scalar(
+        "INSERT INTO document_segments (document_id, seq, content, content_hash, units_extracted_at)
+         VALUES ($1, 99, 'x', $2, now()) RETURNING id",
+    )
+    .bind(doc_seg)
+    .bind(hex::encode(Sha256::digest(format!("{w}segb").as_bytes())))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO atomic_unit_provenance (atomic_unit_id, artifact_id, document_segment_id, quote)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(shared)
+    .bind(doc_b)
+    .bind(seg)
+    .bind(format!("{w} SECRET-QUOTE-FROM-PROJECT-B"))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 105 out-of-scope units that rank above the in-scope one.
+    for i in 0..105 {
+        unit(&pool, &format!("{w} {w} {w} noise {i}"), doc_b, None).await;
+    }
+
+    let (cred, cid) = issue(
+        &app,
+        json!(["read:units", "read:provenance"]),
+        json!({"project_ids": [proj_a]}),
+    )
+    .await;
+    let (st, body) = ask(&app, &cred, &w).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    // The in-scope unit is found even though >100 stronger hits are out of scope.
+    assert_eq!(ids(&body), vec![format!("{w} shared fact")], "{body}");
+    let item = &body["items"][0];
+    assert_eq!(item["source_count"], 1, "ungranted source counted: {body}");
+    let text = body.to_string();
+    assert!(!text.contains("SECRET-QUOTE-FROM-PROJECT-B"), "{text}");
+    assert_eq!(item["provenance"].as_array().unwrap().len(), 1);
+
+    // max_chars bounds everything returned for an item, provenance included.
+    let (_, tiny) = req(
+        &app,
+        Method::POST,
+        "/agent/v1/context",
+        Some(&cred),
+        Some(json!({"query": w, "max_chars": 500})),
+    )
+    .await;
+    assert!(tiny.to_string().len() < 2000);
+
+    // Unknown credentials show up in the owner's log.
+    let (st, _) = ask(&app, "gat_unknown", &w).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let (_, log) = req(
+        &app,
+        Method::GET,
+        "/api/v1/agent-access/log",
+        Some(DESKTOP),
+        None,
+    )
+    .await;
+    assert!(log["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["reason"] == "unknown_credential"));
+
+    // Re-approval resets quotas without rewriting the audit history.
+    for _ in 0..21 {
+        ask(&app, &cred, &w).await;
+    }
+    let (st, _) = ask(&app, &cred, &w).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let ok_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM agent_access_log WHERE credential_id = $1::uuid AND outcome = 'ok'",
+    )
+    .bind(&cid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    req(
+        &app,
+        Method::POST,
+        &format!("/api/v1/agent-access/credentials/{cid}/reapprove"),
+        Some(DESKTOP),
+        None,
+    )
+    .await;
+    let ok_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM agent_access_log WHERE credential_id = $1::uuid AND outcome = 'ok'",
+    )
+    .bind(&cid)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(ok_before, ok_after, "audit outcomes were rewritten");
+    let (st, _) = ask(&app, &cred, &w).await;
+    assert_eq!(st, StatusCode::OK);
+
+    // An approved pairing that expires before it is claimed issues nothing.
+    let (_, p) = req(
+        &app,
+        Method::POST,
+        "/agent/v1/pair",
+        None,
+        Some(json!({"client_name": "late", "scopes": ["read:units"]})),
+    )
+    .await;
+    let rid = p["request_id"].as_str().unwrap();
+    let secret = p["poll_secret"].as_str().unwrap();
+    let (st, _) = req(
+        &app,
+        Method::POST,
+        &format!("/api/v1/agent-access/pairings/{rid}/approve"),
+        Some(DESKTOP),
+        Some(json!({"project_ids": [proj_a]})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    sqlx::query("UPDATE agent_pairing_requests SET expires_at = now() - interval '1 second' WHERE id = $1::uuid")
+        .bind(rid)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (st, body) = req(
+        &app,
+        Method::POST,
+        &format!("/agent/v1/pair/{rid}/claim"),
+        None,
+        Some(json!({"poll_secret": secret})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+    assert!(body.get("credential").is_none());
+
+    clean(&pool, &w).await;
 }

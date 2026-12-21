@@ -10,6 +10,10 @@
 > (>500); fails closed when no desktop token is configured. Owner controls live
 > under `/api/v1/agent-access/*`.
 >
+> Notes: `max_chars` bounds each returned item as serialized (statement, quotes,
+> contradiction text); provenance and `source_count` only cover sources inside the
+> grant; re-approval starts a new quota window and never rewrites the audit log.
+>
 > **Not built yet / known limits** (do not assume these are covered):
 > - No desktop UI yet for approving pairings; the owner API exists, the React
 >   screen does not.
