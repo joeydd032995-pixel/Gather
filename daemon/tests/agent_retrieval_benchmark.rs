@@ -116,10 +116,10 @@ async fn frozen_40_query_retrieval_benchmark() {
     attach(&pool,pa,photo).await;
     let image:Uuid=sqlx::query_scalar("INSERT INTO images (artifact_id,ocr_text,ocr_status) VALUES ($1,'synthetic OCR','completed') RETURNING id")
         .bind(photo).fetch_one(&pool).await.unwrap();
-    unit(&pool,"Synthetic image-derived distractor gatherbenchalpha00anchor",photo,Some(image)).await;
+    let image_unit=unit(&pool,"Synthetic image-derived distractor gatherbenchalpha00anchor",photo,Some(image)).await;\n    project_a_ids.insert(image_unit.to_string());
     let old=artifact(&pool,&format!("{prefix}-excluded-retracted.md")).await;
     attach(&pool,pa,old).await;
-    unit(&pool,"Synthetic retracted distractor gatherbenchalpha01anchor",old,None).await;
+    let retracted_unit=unit(&pool,"Synthetic retracted distractor gatherbenchalpha01anchor",old,None).await;\n    project_a_ids.insert(retracted_unit.to_string());
     sqlx::query("UPDATE artifacts SET retracted_at=now() WHERE id=$1").bind(old).execute(&pool).await.unwrap();
 
     let mut rows=Vec::new(); let mut latencies=Vec::new();
