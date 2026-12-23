@@ -116,3 +116,16 @@ A packet capture showing no canary in visible payloads is not proof that no data
 | Not run | — | — | — | — | — | — | — | — | — | — | — |
 
 Attach per-query metrics and the environment record to the run artifact. Keep raw captures and raw response bodies local; share only redacted summaries unless the owner explicitly authorizes otherwise.
+
+
+## 9. Runnable retrieval harness
+
+The repository now includes a database-backed integration benchmark:
+
+```sh
+DATABASE_URL=<local-test-postgres-url> cargo test --test agent_retrieval_benchmark -- --nocapture
+```
+
+It seeds a synthetic 40-task corpus across two projects, pairs one read-only credential per project, and queries the live `/agent/v1/context` router. The fixture includes matching image-derived and retracted distractors. It prints one `AGENT_RETRIEVAL_BENCHMARK=<json>` line containing per-query IDs/ranks/latencies and aggregate Recall@5, Precision@5, MRR, nDCG@5, scope/exclusion leakage counts, and p50/p95 latency. The test asserts both leakage counts are zero and cleans up rows created by its run.
+
+This harness intentionally measures retrieval and authorization only. It does not provide the no-memory or naive-search answer-quality comparison, model scoring, packet capture, or real target-device performance measurement. Those remain separate benchmark tracks. Do not interpret shared CI latency as a low-end laptop result.
