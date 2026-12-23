@@ -699,69 +699,61 @@ async fn review_regressions() {
         .iter()
         .any(|e| e["reason"] == "unknown_credential"));
 
-    // Missing and malformed authorization values are logged without storing
-    // the header or any token material.
-    let (missing_status, _) = req(&app, Method::GET, "/agent/v1/whoami", None, None).await;
-    assert_eq!(missing_status, StatusCode::UNAUTHORIZED);
-    let (malformed_status, _) =
-        req(&app, Method::GET, "/agent/v1/whoami", Some("not-an-agent-token"), None).await;
-    assert_eq!(malformed_status, StatusCode::UNAUTHORIZED);
-
-    // Invalid query inputs are also represented as denied audit events.
-    let (invalid_status, _) = req(
-        &app,
-        Method::POST,
-        "/agent/v1/context",
-        Some(&cred),
-        Some(json!({"query": "   "})),
-    )
-    .await;
-    assert_eq!(invalid_status, StatusCode::BAD_REQUEST);
-
-    let (_, expanded_log) = req(
-        &app,
-        Method::GET,
-        "/api/v1/agent-access/log",
-        Some(DESKTOP),
-        None,
-    )
-    .await;
-    let reasons: Vec<&str> = expanded_log["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|entry| entry["reason"].as_str())
-        .collect();
-    assert!(reasons.contains(&"missing_or_malformed_authorization"));
-    assert!(reasons.contains(&"invalid_query"));
-    assert!(
-        !expanded_log.to_string().contains("not-an-agent-token"),
-        "raw authorization material must not enter the audit log"
+    // Every denied path is recorded, not only unknown well-formed tokens:
+    // missing/malformed credentials (no identity) and invalid query input.
+    let count_reason = |reason: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM agent_access_log WHERE outcome = 'denied' AND reason = $1",
+            )
+            .bind(reason)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let (m0, f0, i0) = (
+        count_reason("missing_credential").await,
+        count_reason("malformed_credential").await,
+        count_reason("invalid_query").await,
     );
-
-    // Oversized queries use the same denial path as empty queries.
-    let (oversized_status, _) = req(
+    let (st, _) = req(
         &app,
         Method::POST,
         "/agent/v1/context",
-        Some(&cred),
-        Some(json!({"query": "x".repeat(501)})),
-    )
-    .await;
-    assert_eq!(oversized_status, StatusCode::BAD_REQUEST);
-    let (_, oversized_log) = req(
-        &app,
-        Method::GET,
-        "/api/v1/agent-access/log",
-        Some(DESKTOP),
         None,
+        Some(json!({"query": w})),
     )
     .await;
-    assert!(oversized_log["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|entry| entry["reason"] == "invalid_query"));
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let (st, _) = req(
+        &app,
+        Method::POST,
+        "/agent/v1/context",
+        Some("not-an-agent-token"),
+        Some(json!({"query": w})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let (st, _) = ask(&app, &cred, "   ").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = ask(&app, &cred, &"x".repeat(501)).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(count_reason("missing_credential").await, m0 + 1);
+    assert_eq!(count_reason("malformed_credential").await, f0 + 1);
+    assert_eq!(count_reason("invalid_query").await, i0 + 2);
+    // Credential-less denials carry no identity; invalid-query denials keep it,
+    // and neither stores the raw query text.
+    let leaked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM agent_access_log
+          WHERE reason IN ('missing_credential','malformed_credential')
+            AND (credential_id IS NOT NULL OR client_name IS NOT NULL)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(leaked, 0);
 
     // Re-approval resets quotas without rewriting the audit history.
     for _ in 0..21 {

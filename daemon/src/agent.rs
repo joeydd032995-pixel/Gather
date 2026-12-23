@@ -196,33 +196,35 @@ async fn require_agent(
     next: Next,
 ) -> Result<Response, ApiError> {
     disabled_if_no_token(&state)?;
-    let token = match request
-        .headers()
-        .get(AUTHORIZATION)
+    let header = request.headers().get(AUTHORIZATION);
+    let token = header
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|t| t.starts_with("gat_"))
-    {
-        Some(token) => token.to_string(),
-        None => {
-            // Never persist the supplied header or token; only record that
-            // this endpoint received an unusable authorization value.
-            write_log(
-                &state,
-                None,
-                None,
-                request.uri().path(),
-                "denied",
-                Some("missing_or_malformed_authorization"),
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
-            .await;
-            return Err(ApiError::Unauthorized);
-        }
+        .map(str::to_string);
+    let Some(token) = token else {
+        // No usable agent credential at all: still a denied attempt the owner
+        // should be able to see, recorded with no credential or client identity.
+        let reason = if header.is_none() {
+            "missing_credential"
+        } else {
+            "malformed_credential"
+        };
+        write_log(
+            &state,
+            None,
+            None,
+            request.uri().path(),
+            "denied",
+            Some(reason),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
+        return Err(ApiError::Unauthorized);
     };
     let hash = sha256_hex(token.as_bytes());
     let row = sqlx::query(
