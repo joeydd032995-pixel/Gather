@@ -196,14 +196,36 @@ async fn require_agent(
     next: Next,
 ) -> Result<Response, ApiError> {
     disabled_if_no_token(&state)?;
-    let token = request
-        .headers()
-        .get(AUTHORIZATION)
+    let header = request.headers().get(AUTHORIZATION);
+    let token = header
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|t| t.starts_with("gat_"))
-        .ok_or(ApiError::Unauthorized)?
-        .to_string();
+        .map(str::to_string);
+    let Some(token) = token else {
+        // No usable agent credential at all: still a denied attempt the owner
+        // should be able to see, recorded with no credential or client identity.
+        let reason = if header.is_none() {
+            "missing_credential"
+        } else {
+            "malformed_credential"
+        };
+        write_log(
+            &state,
+            None,
+            None,
+            request.uri().path(),
+            "denied",
+            Some(reason),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
+        return Err(ApiError::Unauthorized);
+    };
     let hash = sha256_hex(token.as_bytes());
     let row = sqlx::query(
         r#"SELECT id, client_name, scopes, project_ids, all_projects, token_hash,
@@ -606,6 +628,7 @@ async fn context(
     }
     let query = req.query.trim();
     if query.is_empty() || query.chars().count() > MAX_QUERY_CHARS {
+        deny("invalid_query").await;
         return Err(ApiError::BadRequest(format!(
             "query must be 1-{MAX_QUERY_CHARS} characters"
         )));

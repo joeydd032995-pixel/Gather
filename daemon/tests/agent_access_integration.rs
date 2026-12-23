@@ -699,6 +699,62 @@ async fn review_regressions() {
         .iter()
         .any(|e| e["reason"] == "unknown_credential"));
 
+    // Every denied path is recorded, not only unknown well-formed tokens:
+    // missing/malformed credentials (no identity) and invalid query input.
+    let count_reason = |reason: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM agent_access_log WHERE outcome = 'denied' AND reason = $1",
+            )
+            .bind(reason)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let (m0, f0, i0) = (
+        count_reason("missing_credential").await,
+        count_reason("malformed_credential").await,
+        count_reason("invalid_query").await,
+    );
+    let (st, _) = req(
+        &app,
+        Method::POST,
+        "/agent/v1/context",
+        None,
+        Some(json!({"query": w})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let (st, _) = req(
+        &app,
+        Method::POST,
+        "/agent/v1/context",
+        Some("not-an-agent-token"),
+        Some(json!({"query": w})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let (st, _) = ask(&app, &cred, "   ").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = ask(&app, &cred, &"x".repeat(501)).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(count_reason("missing_credential").await, m0 + 1);
+    assert_eq!(count_reason("malformed_credential").await, f0 + 1);
+    assert_eq!(count_reason("invalid_query").await, i0 + 2);
+    // Credential-less denials carry no identity; invalid-query denials keep it,
+    // and neither stores the raw query text.
+    let leaked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM agent_access_log
+          WHERE reason IN ('missing_credential','malformed_credential')
+            AND (credential_id IS NOT NULL OR client_name IS NOT NULL)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(leaked, 0);
+
     // Re-approval resets quotas without rewriting the audit history.
     for _ in 0..21 {
         ask(&app, &cred, &w).await;
