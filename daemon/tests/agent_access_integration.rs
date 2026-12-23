@@ -734,6 +734,34 @@ async fn review_regressions() {
         .collect();
     assert!(reasons.contains(&"missing_or_malformed_authorization"));
     assert!(reasons.contains(&"invalid_query"));
+    assert!(
+        !expanded_log.to_string().contains("not-an-agent-token"),
+        "raw authorization material must not enter the audit log"
+    );
+
+    // Oversized queries use the same denial path as empty queries.
+    let (oversized_status, _) = req(
+        &app,
+        Method::POST,
+        "/agent/v1/context",
+        Some(&cred),
+        Some(json!({"query": "x".repeat(501)})),
+    )
+    .await;
+    assert_eq!(oversized_status, StatusCode::BAD_REQUEST);
+    let (_, oversized_log) = req(
+        &app,
+        Method::GET,
+        "/api/v1/agent-access/log",
+        Some(DESKTOP),
+        None,
+    )
+    .await;
+    assert!(oversized_log["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["reason"] == "invalid_query"));
 
     // Re-approval resets quotas without rewriting the audit history.
     for _ in 0..21 {
