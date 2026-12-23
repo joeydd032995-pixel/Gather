@@ -1,0 +1,11 @@
+# cargo-audit reads this from the workspace root (daemon/.cargo/audit.toml).
+[advisories]
+ignore = [
+    # libsqlite3-sys appears in Cargo.lock only because sqlx's lockfile resolution
+    # includes its optional SQLite driver. Gather enables sqlx's "postgres"
+    # feature only, so libsqlite3-sys is never compiled or linked
+    # (`cargo tree --target all -e normal,build,dev` has no sqlite crate).
+    # Drop this entry once sqlx releases a version that no longer locks it, or
+    # if a "sqlite" feature is ever enabled.
+    "RUSTSEC-2026-0459",
+]
