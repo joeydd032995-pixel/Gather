@@ -1016,3 +1016,95 @@ export async function deleteProject(id: string): Promise<void> {
   });
   if (!res.ok) await jsonOrThrow(res);
 }
+
+// --- Connected AI (owner controls for read-only agent access) ---------------------
+
+export type AgentScope =
+  | "read:units"
+  | "read:provenance"
+  | "read:contradictions";
+
+export interface AgentPairing {
+  id: string;
+  client_name: string;
+  /** Shown to the AI as well: confirm both sides display the same code. */
+  pairing_code: string;
+  requested_scopes: AgentScope[];
+  created_at: string;
+  expires_at: string;
+}
+
+export interface AgentCredential {
+  id: string;
+  client_name: string;
+  scopes: AgentScope[];
+  project_ids: string[];
+  all_projects: boolean;
+  created_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+  last_used_at: string | null;
+  needs_reapproval: boolean;
+  reapproval_reason: string | null;
+  distinct_units_returned: number;
+}
+
+export interface AgentLogEntry {
+  id: number;
+  at: string;
+  credential_id: string | null;
+  client_name: string | null;
+  endpoint: string;
+  outcome: string;
+  reason: string | null;
+  scopes: AgentScope[] | null;
+  result_count: number | null;
+  latency_ms: number | null;
+}
+
+export interface AgentApproval {
+  lifetime_hours: number;
+  scopes: AgentScope[];
+  project_ids: string[];
+  all_projects: boolean;
+}
+
+export function listAgentPairings(): Promise<{
+  items: AgentPairing[];
+  available_scopes: AgentScope[];
+}> {
+  return getJson("/agent-access/pairings");
+}
+
+export function approveAgentPairing(
+  id: string,
+  approval: AgentApproval,
+): Promise<unknown> {
+  return postJson(`/agent-access/pairings/${id}/approve`, approval);
+}
+
+export function denyAgentPairing(id: string): Promise<unknown> {
+  return postJson(`/agent-access/pairings/${id}/deny`);
+}
+
+export async function listAgentCredentials(): Promise<AgentCredential[]> {
+  const body = await getJson<{ items: AgentCredential[] }>(
+    "/agent-access/credentials",
+  );
+  return body.items;
+}
+
+export function revokeAgentCredential(id: string): Promise<unknown> {
+  return postJson(`/agent-access/credentials/${id}/revoke`);
+}
+
+export function reapproveAgentCredential(id: string): Promise<unknown> {
+  return postJson(`/agent-access/credentials/${id}/reapprove`);
+}
+
+export async function listAgentLog(limit = 50): Promise<AgentLogEntry[]> {
+  const body = await getJson<{ items: AgentLogEntry[] }>(
+    `/agent-access/log?limit=${limit}`,
+  );
+  return body.items;
+}

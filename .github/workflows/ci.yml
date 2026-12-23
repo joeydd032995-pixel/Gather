@@ -289,6 +289,8 @@ jobs:
         run: npm exec --yes --package=playwright@1.55.0 -- playwright install --with-deps chromium
       - name: validate Library upload, pagination, selection and stale responses
         run: npm exec --yes --package=playwright@1.55.0 -- node scripts/ci-library-smoke.cjs
+      - name: validate Connected AI approval, pause and revoke flows
+        run: npm exec --yes --package=playwright@1.55.0 -- node scripts/ci-connected-ai-smoke.cjs
 
   # -------------------------------------------------------- build daemon ----
   build-daemon:

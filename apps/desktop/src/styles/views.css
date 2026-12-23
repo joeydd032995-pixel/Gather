@@ -2199,3 +2199,81 @@ button.tree-row:focus-visible .tree-go {
 .findings-more {
   padding-top: var(--s-3);
 }
+
+/* ========================================================== connected AI */
+.agents-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin: var(--s-3) 0 var(--s-6);
+  padding: 0;
+  list-style: none;
+}
+.agent-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: 16px 20px;
+}
+.agent-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+}
+.agent-name {
+  margin: 0;
+  font-size: 15px;
+}
+.agent-code {
+  font-family: var(--font-mono, monospace);
+  letter-spacing: 0.08em;
+}
+.agent-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  color: var(--text-2);
+  font-size: 13px;
+}
+.agent-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+.agent-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.agent-fieldset legend {
+  padding: 0;
+  margin-bottom: var(--s-1);
+  font-weight: 600;
+  font-size: 13px;
+}
+.agent-check {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: 13px;
+}
+.agent-actions {
+  display: flex;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+.agent-log {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.agent-log th,
+.agent-log td {
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
