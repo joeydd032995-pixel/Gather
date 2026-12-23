@@ -11,6 +11,10 @@ pub enum ApiError {
     BadRequest(String),
     #[error("unauthorized")]
     Unauthorized,
+    /// Authenticated but not allowed (e.g. credential needs re-approval).
+    /// `code` is a stable machine-readable reason.
+    #[error("{message}")]
+    Forbidden { code: &'static str, message: String },
     #[error("not found: {0}")]
     NotFound(String),
     #[error("unsupported media type: {0}")]
@@ -30,6 +34,7 @@ impl ApiError {
         match self {
             ApiError::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
             ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
+            ApiError::Forbidden { code, .. } => (StatusCode::FORBIDDEN, code),
             ApiError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
             ApiError::UnsupportedMedia(_) => {
                 (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")

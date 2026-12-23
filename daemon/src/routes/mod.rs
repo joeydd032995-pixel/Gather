@@ -147,6 +147,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/safety/summary", get(safety::safety_summary))
         .route("/units/{id}/support", get(safety::unit_support))
         .route("/units/{id}/revisions", post(safety::unit_revision))
+        .merge(crate::agent::owner_router())
         .route("/status", get(health::status))
         .route("/reread", post(health::start_reread))
         .route("/reread/cancel", post(health::cancel_reread))
@@ -182,6 +183,13 @@ pub fn build_router(state: AppState) -> Router {
         .route("/readyz", get(health::readyz))
         .route("/metrics", get(health::metrics))
         .nest("/api/v1", api)
+        // Read-only agent surface; authenticated by issued credentials, not
+        // the desktop token, and rate-limited like the rest.
+        .nest(
+            "/agent/v1",
+            crate::agent::agent_router(state.clone())
+                .layer(middleware::from_fn_with_state(state.clone(), rate_limit)),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             record_http_metrics,

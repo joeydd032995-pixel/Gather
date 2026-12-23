@@ -1,4 +1,5 @@
 pub mod adapters;
+pub mod agent;
 pub mod auth;
 pub mod auth_token;
 pub mod autoimport;

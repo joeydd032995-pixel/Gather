@@ -473,7 +473,23 @@ pub async fn semantic_search(
 /// degrades to full-text with a warning.
 pub(crate) async fn search_core(
     state: &AppState,
+    req: SemanticSearchRequest,
+) -> Result<(String, Vec<SearchHit>), ApiError> {
+    search_core_filtered(state, req, None).await
+}
+
+/// Who an `atomic_units` search is being run for, when it must be limited to
+/// what an agent credential may see. The limit is applied while ranking, so
+/// out-of-scope units never crowd authorized ones out of the top `limit`.
+pub(crate) struct UnitScope {
+    pub all_projects: bool,
+    pub project_ids: Vec<Uuid>,
+}
+
+pub(crate) async fn search_core_filtered(
+    state: &AppState,
     mut req: SemanticSearchRequest,
+    unit_scope: Option<&UnitScope>,
 ) -> Result<(String, Vec<SearchHit>), ApiError> {
     let scope = req
         .scope
@@ -554,7 +570,10 @@ pub(crate) async fn search_core(
     let hits: Vec<SearchHit> = match (scope, &req.embedding) {
         ("atomic_units", Some(embedding)) => {
             let vec = Vector::from(embedding.clone());
-            sqlx::query(
+            let visible = unit_scope
+                .map(|_| crate::agent::unit_visibility_sql("$4", "$5"))
+                .unwrap_or_else(|| "TRUE".to_string());
+            let q = sqlx::query(sqlx::AssertSqlSafe(format!(
                 r#"
                 SELECT u.id, u.statement AS content,
                        1 - (u.embedding <=> $1) AS score,
@@ -564,18 +583,23 @@ pub(crate) async fn search_core(
                 FROM atomic_units u
                 WHERE u.embedding IS NOT NULL AND u.status = 'active'
                   AND u.embedding_model IS NOT DISTINCT FROM $3
+                  AND {visible}
                 ORDER BY u.embedding <=> $1
                 LIMIT $2
-                "#,
-            )
+                "#
+            )))
             .bind(vec)
             .bind(limit)
-            .bind(&embedding_model)
-            .fetch_all(&state.pool)
-            .await?
-            .iter()
-            .map(|r| hit(r, "atomic_units"))
-            .collect()
+            .bind(&embedding_model);
+            let q = match unit_scope {
+                Some(sc) => q.bind(sc.all_projects).bind(&sc.project_ids),
+                None => q,
+            };
+            q.fetch_all(&state.pool)
+                .await?
+                .iter()
+                .map(|r| hit(r, "atomic_units"))
+                .collect()
         }
         ("document_segments", Some(embedding)) => {
             let vec = Vector::from(embedding.clone());
@@ -602,7 +626,10 @@ pub(crate) async fn search_core(
             .collect()
         }
         ("atomic_units", None) => {
-            sqlx::query(
+            let visible = unit_scope
+                .map(|_| crate::agent::unit_visibility_sql("$3", "$4"))
+                .unwrap_or_else(|| "TRUE".to_string());
+            let q = sqlx::query(sqlx::AssertSqlSafe(format!(
                 r#"
                 SELECT u.id, u.statement AS content,
                        ts_rank(u.statement_tsv, websearch_to_tsquery('english', $1))::float8 AS score,
@@ -612,21 +639,25 @@ pub(crate) async fn search_core(
                 FROM atomic_units u
                 WHERE u.statement_tsv @@ websearch_to_tsquery('english', $1)
                   AND u.status = 'active'
+                  AND {visible}
                 ORDER BY score DESC
                 LIMIT $2
-                "#,
-            )
+                "#
+            )))
             .bind(req.text.as_deref().unwrap_or(""))
-            .bind(limit)
-            .fetch_all(&state.pool)
-            .await?
-            .iter()
-            .map(|r| hit(r, "atomic_units"))
-            .collect()
+            .bind(limit);
+            let q = match unit_scope {
+                Some(sc) => q.bind(sc.all_projects).bind(&sc.project_ids),
+                None => q,
+            };
+            q.fetch_all(&state.pool)
+                .await?
+                .iter()
+                .map(|r| hit(r, "atomic_units"))
+                .collect()
         }
-        ("messages", None) => {
-            sqlx::query(
-                r#"
+        ("messages", None) => sqlx::query(
+            r#"
                 SELECT m.id, m.content,
                        ts_rank(m.content_tsv, websearch_to_tsquery('english', $1))::float8 AS score,
                        c.artifact_id
@@ -637,18 +668,16 @@ pub(crate) async fn search_core(
                 ORDER BY score DESC
                 LIMIT $2
                 "#,
-            )
-            .bind(req.text.as_deref().unwrap_or(""))
-            .bind(limit)
-            .fetch_all(&state.pool)
-            .await?
-            .iter()
-            .map(|r| hit(r, "messages"))
-            .collect()
-        }
-        ("document_segments", None) => {
-            sqlx::query(
-                r#"
+        )
+        .bind(req.text.as_deref().unwrap_or(""))
+        .bind(limit)
+        .fetch_all(&state.pool)
+        .await?
+        .iter()
+        .map(|r| hit(r, "messages"))
+        .collect(),
+        ("document_segments", None) => sqlx::query(
+            r#"
                 SELECT s.id, s.content,
                        ts_rank(s.content_tsv, websearch_to_tsquery('english', $1))::float8 AS score,
                        d.artifact_id
@@ -659,15 +688,14 @@ pub(crate) async fn search_core(
                 ORDER BY score DESC
                 LIMIT $2
                 "#,
-            )
-            .bind(req.text.as_deref().unwrap_or(""))
-            .bind(limit)
-            .fetch_all(&state.pool)
-            .await?
-            .iter()
-            .map(|r| hit(r, "document_segments"))
-            .collect()
-        }
+        )
+        .bind(req.text.as_deref().unwrap_or(""))
+        .bind(limit)
+        .fetch_all(&state.pool)
+        .await?
+        .iter()
+        .map(|r| hit(r, "document_segments"))
+        .collect(),
         ("messages", Some(_)) => {
             return Err(ApiError::BadRequest(
                 "messages are searched by text only; embeddings live on atomic_units \

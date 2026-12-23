@@ -47,6 +47,7 @@ pub(crate) fn status_from(error: ApiError) -> tonic::Status {
         ApiError::BadRequest(m) | ApiError::UnsupportedMedia(m) => {
             tonic::Status::invalid_argument(m.clone())
         }
+        ApiError::Forbidden { message, .. } => tonic::Status::permission_denied(message.clone()),
         ApiError::NotFound(m) => tonic::Status::not_found(m.clone()),
         ApiError::Unauthorized => tonic::Status::unauthenticated("missing or invalid token"),
         ApiError::TooManyRequests => tonic::Status::resource_exhausted("rate limit exceeded"),
