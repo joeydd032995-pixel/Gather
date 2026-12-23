@@ -76,7 +76,16 @@ async function waitFor(check, label, timeout = 20000) {
                 });
             }
             if (url.pathname.endsWith("/agent-access/credentials")) return send({ items: credentials });
-            if (url.pathname.endsWith("/agent-access/log")) return send({ items: [] });
+            if (url.pathname.endsWith("/agent-access/log")) {
+                const row = (id, outcome, reason) => ({
+                    id, at: at(-id * 1000), credential_id: null, client_name: "Research assistant",
+                    endpoint: "/agent/v1/x", outcome, reason, scopes: null, result_count: null,
+                    latency_ms: null,
+                });
+                return send({ items: [row(1, "pairing_requested", null),
+                                      row(2, "credential_issued", null),
+                                      row(3, "denied", "rate_limited")] });
+            }
             if (url.pathname.endsWith("/projects")) {
                 return send({ items: [{ id: "proj-1", name: "Thesis notes" },
                                       { id: "proj-2", name: "Home renovation" }] });
@@ -93,18 +102,29 @@ async function waitFor(check, label, timeout = 20000) {
         await page.getByText("K7Q-92M").waitFor();
         await page.getByLabel("Thesis notes").check();
         assert.equal(await approve.isDisabled(), false);
+        // Without read:units a credential could never be used, so approval is blocked.
+        await page.getByLabel(/^Statements/).uncheck();
+        assert.equal(await approve.isDisabled(), true, "approve must require read:units");
+        await page.getByLabel(/^Statements/).check();
+        assert.equal(await approve.isDisabled(), false);
         await page.getByRole("radio", { name: "12 hours" }).click();
         await page.getByLabel(/Disagreements/).check();
         await approve.click();
         await waitFor(() => posts.some(p => p.path.endsWith("/pairings/pair-1/approve")), "approve call");
         const approval = posts.find(p => p.path.endsWith("/approve")).body;
-        assert.deepEqual(approval, {
+        assert.deepEqual({ ...approval, scopes: [...approval.scopes].sort() }, {
             lifetime_hours: 12,
-            scopes: ["read:units", "read:provenance", "read:contradictions"],
+            scopes: ["read:contradictions", "read:provenance", "read:units"],
             project_ids: ["proj-1"],
             all_projects: false,
         });
         console.log("PASS: approval sends only the chosen scopes, project and lifetime");
+
+        // Only denied requests are shown as refusals; pairing events keep their own labels.
+        await page.getByText("Asked to connect").waitFor();
+        await page.getByText("Access granted").waitFor();
+        assert.equal(await page.getByText("Refused", { exact: true }).count(), 1);
+        console.log("PASS: audit log labels pairing events apart from refusals");
 
         // A paused credential offers re-approval and revocation.
         await page.getByText("Paused until you confirm").waitFor();

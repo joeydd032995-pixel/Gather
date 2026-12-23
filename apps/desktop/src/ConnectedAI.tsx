@@ -52,6 +52,14 @@ const LIFETIMES = [
 
 const REFRESH_MS = 5000;
 
+/** What each audit-log outcome means to the owner. Only "denied" is a refusal. */
+const OUTCOME: Record<string, { tone: "success" | "danger" | "info"; label: string }> = {
+  ok: { tone: "success", label: "Answered" },
+  denied: { tone: "danger", label: "Refused" },
+  pairing_requested: { tone: "info", label: "Asked to connect" },
+  credential_issued: { tone: "info", label: "Access granted" },
+};
+
 function scopeNames(scopes: AgentScope[]): string {
   return scopes.map((s) => SCOPE_LABELS[s]?.title ?? s).join(", ") || "none";
 }
@@ -64,11 +72,18 @@ function toggle<T>(list: T[], item: T): T[] {
 function PairingCard({
   pairing,
   projects,
+  projectsReady,
+  projectsError,
+  onRetryProjects,
   availableScopes,
   onDone,
 }: {
   pairing: AgentPairing;
   projects: ProjectSummary[];
+  /** False while the project list is loading or failed to load. */
+  projectsReady: boolean;
+  projectsError: string | null;
+  onRetryProjects: () => void;
   availableScopes: AgentScope[];
   onDone: () => void;
 }) {
@@ -79,7 +94,10 @@ function PairingCard({
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const canApprove = scopes.length > 0 && (allProjects || projectIds.length > 0);
+  // The server refuses every request without read:units, so an approval
+  // without it would look connected but never work.
+  const hasStatements = scopes.includes("read:units");
+  const canApprove = projectsReady && hasStatements && (allProjects || projectIds.length > 0);
 
   const run = async (kind: "approve" | "deny") => {
     setBusy(kind);
@@ -129,10 +147,29 @@ function PairingCard({
               </span>
             </label>
           ))}
+          {!hasStatements && (
+            <p className="hint">
+              Statements are required — without them the AI has nothing it can ask for.
+            </p>
+          )}
         </fieldset>
         <fieldset className="agent-fieldset">
           <legend>Which projects</legend>
-          {!allProjects &&
+          {projectsError && (
+            <Callout
+              title="Couldn't load your projects"
+              action={
+                <Button size="sm" onClick={onRetryProjects}>
+                  Try again
+                </Button>
+              }
+            >
+              {projectsError}
+            </Callout>
+          )}
+          {!projectsReady && !projectsError && <p className="hint">Loading your projects…</p>}
+          {projectsReady &&
+            !allProjects &&
             (projects.length === 0 ? (
               <p className="hint">No projects yet — add one first, or allow everything below.</p>
             ) : (
@@ -260,7 +297,12 @@ function CredentialCard({
         <span>
           Last used {credential.last_used_at ? <When iso={credential.last_used_at} /> : "never"}
         </span>
-        <span className="num">{credential.distinct_units_returned} statements shared</span>
+        <span
+          className="num"
+          title="Counted since this access was approved or last re-approved; earlier answers are in the request log."
+        >
+          {credential.distinct_units_returned} statements shared since approval
+        </span>
       </div>
       {state === "paused" && (
         <Callout tone="warning" title="Paused until you confirm">
@@ -375,6 +417,9 @@ export default function ConnectedAI() {
                   key={p.id}
                   pairing={p}
                   projects={projectList}
+                  projectsReady={projects.data !== null}
+                  projectsError={projects.error}
+                  onRetryProjects={projects.reload}
                   availableScopes={pairings.data?.available_scopes ?? []}
                   onDone={refreshAll}
                 />
@@ -422,8 +467,8 @@ export default function ConnectedAI() {
                     </td>
                     <td>{e.client_name ?? "Unknown caller"}</td>
                     <td>
-                      <Badge tone={e.outcome === "ok" ? "success" : "danger"}>
-                        {e.outcome === "ok" ? "Answered" : "Refused"}
+                      <Badge tone={OUTCOME[e.outcome]?.tone ?? "neutral"}>
+                        {OUTCOME[e.outcome]?.label ?? e.outcome.replace(/_/g, " ")}
                       </Badge>{" "}
                       {e.reason && <span className="muted">{e.reason.replace(/_/g, " ")}</span>}
                     </td>
