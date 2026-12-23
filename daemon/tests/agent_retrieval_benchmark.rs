@@ -2,7 +2,7 @@
 //! cargo test --test agent_retrieval_benchmark -- --nocapture
 //! Measures retrieval ranking and authorization only; not LLM answer quality,
 //! outbound-network privacy, or target-device performance.
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 use axum::{body::Body, http::{header, Method, Request, StatusCode}};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
@@ -70,8 +70,9 @@ async fn project(pool: &sqlx::PgPool, name: &str) -> Uuid {
         .bind(name).fetch_one(pool).await.unwrap()
 }
 async fn attach(pool: &sqlx::PgPool, project: Uuid, artifact: Uuid) {
-    sqlx::query("INSERT INTO project_items (project_id,item_kind,name,path,depth,artifact_id,status) VALUES ($1,'file','fixture.md','fixture.md',0,$2,'ingested')")
-        .bind(project).bind(artifact).execute(pool).await.unwrap();
+    let path = format!("fixture-{artifact}.md");
+    sqlx::query("INSERT INTO project_items (project_id,item_kind,name,path,depth,artifact_id,status) VALUES ($1,'file',$2,$2,0,$3,'ingested')")
+        .bind(project).bind(path).bind(artifact).execute(pool).await.unwrap();
 }
 async fn credential(app: &axum::Router, project: Uuid, name: &str) -> String {
     let (s,p) = req(app,Method::POST,"/agent/v1/pair",None,Some(json!({"client_name":name,"scopes":["read:units","read:provenance"]}))).await;
@@ -95,7 +96,7 @@ async fn frozen_40_query_retrieval_benchmark() {
     let app=routes::build_router(state);
     let ca=credential(&app,pa,&format!("{prefix}-agent-a")).await;
     let cb=credential(&app,pb,&format!("{prefix}-agent-b")).await;
-    let mut fixtures=Vec::new();
+    let mut fixtures=Vec::new();\n    let mut project_a_ids=HashSet::new();\n    let mut project_b_ids=HashSet::new();
 
     // Frozen 40-task corpus: 20 unique lexical anchors per project.
     for (pid,label,token) in [(pa,"alpha",ca.as_str()),(pb,"bravo",cb.as_str())] {
@@ -106,7 +107,7 @@ async fn frozen_40_query_retrieval_benchmark() {
             let a=artifact(&pool,&format!("{prefix}-{task}.md")).await;
             attach(&pool,pid,a).await;
             let id=unit(&pool,&statement,a,None).await;
-            fixtures.push((task,anchor,id,token.to_string()));
+            if label == "alpha" { project_a_ids.insert(id.to_string()); } else { project_b_ids.insert(id.to_string()); }\n            fixtures.push((task,anchor,id,token.to_string(),label.to_string()));
         }
     }
 
@@ -124,7 +125,7 @@ async fn frozen_40_query_retrieval_benchmark() {
     let mut rows=Vec::new(); let mut latencies=Vec::new();
     let (mut recall,mut precision,mut rr,mut ndcg)=(0.0,0.0,0.0,0.0);
     let (mut scope_leaks,mut exclusion_leaks)=(0usize,0usize);
-    for (task,anchor,expected,token) in &fixtures {
+    for (task,anchor,expected,token,label) in &fixtures {
         let start=std::time::Instant::now();
         let (status,body)=req(&app,Method::POST,"/agent/v1/context",Some(token),Some(json!({"query":anchor,"max_items":K,"max_chars":8000}))).await;
         let ms=start.elapsed().as_secs_f64()*1000.0;
@@ -140,7 +141,7 @@ async fn frozen_40_query_retrieval_benchmark() {
         for item in items {
             let statement=item["statement"].as_str().unwrap_or_default();
             if statement.contains("image-derived distractor")||statement.contains("retracted distractor"){exclusion_leaks+=1;}
-            if item["id"].as_str()!=Some(expected.as_str()){scope_leaks+=1;}
+            let allowed = if label == "alpha" { &project_a_ids } else { &project_b_ids };\n            if item["id"].as_str().is_none_or(|id| !allowed.contains(id)) { scope_leaks+=1; }
         }
         latencies.push(ms);
         rows.push(json!({"task_id":task,"expected_unit_id":expected,"returned_unit_ids":ids,"rank":rank.map(|r|r+1),"latency_ms":ms,"truncated":body["truncated"]}));
