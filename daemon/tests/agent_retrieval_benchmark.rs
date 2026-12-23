@@ -96,7 +96,9 @@ async fn frozen_40_query_retrieval_benchmark() {
     let app=routes::build_router(state);
     let ca=credential(&app,pa,&format!("{prefix}-agent-a")).await;
     let cb=credential(&app,pb,&format!("{prefix}-agent-b")).await;
-    let mut fixtures=Vec::new();\n    let mut project_a_ids=HashSet::new();\n    let mut project_b_ids=HashSet::new();
+    let mut fixtures=Vec::new();
+    let mut project_a_ids=HashSet::new();
+    let mut project_b_ids=HashSet::new();
 
     // Frozen 40-task corpus: 20 unique lexical anchors per project.
     for (pid,label,token) in [(pa,"alpha",ca.as_str()),(pb,"bravo",cb.as_str())] {
@@ -107,7 +109,8 @@ async fn frozen_40_query_retrieval_benchmark() {
             let a=artifact(&pool,&format!("{prefix}-{task}.md")).await;
             attach(&pool,pid,a).await;
             let id=unit(&pool,&statement,a,None).await;
-            if label == "alpha" { project_a_ids.insert(id.to_string()); } else { project_b_ids.insert(id.to_string()); }\n            fixtures.push((task,anchor,id,token.to_string(),label.to_string()));
+            if label == "alpha" { project_a_ids.insert(id.to_string()); } else { project_b_ids.insert(id.to_string()); }
+            fixtures.push((task,anchor,id,token.to_string(),label.to_string()));
         }
     }
 
@@ -116,10 +119,12 @@ async fn frozen_40_query_retrieval_benchmark() {
     attach(&pool,pa,photo).await;
     let image:Uuid=sqlx::query_scalar("INSERT INTO images (artifact_id,ocr_text,ocr_status) VALUES ($1,'synthetic OCR','completed') RETURNING id")
         .bind(photo).fetch_one(&pool).await.unwrap();
-    let image_unit=unit(&pool,"Synthetic image-derived distractor gatherbenchalpha00anchor",photo,Some(image)).await;\n    project_a_ids.insert(image_unit.to_string());
+    let image_unit=unit(&pool,"Synthetic image-derived distractor gatherbenchalpha00anchor",photo,Some(image)).await;
+    project_a_ids.insert(image_unit.to_string());
     let old=artifact(&pool,&format!("{prefix}-excluded-retracted.md")).await;
     attach(&pool,pa,old).await;
-    let retracted_unit=unit(&pool,"Synthetic retracted distractor gatherbenchalpha01anchor",old,None).await;\n    project_a_ids.insert(retracted_unit.to_string());
+    let retracted_unit=unit(&pool,"Synthetic retracted distractor gatherbenchalpha01anchor",old,None).await;
+    project_a_ids.insert(retracted_unit.to_string());
     sqlx::query("UPDATE artifacts SET retracted_at=now() WHERE id=$1").bind(old).execute(&pool).await.unwrap();
 
     let mut rows=Vec::new(); let mut latencies=Vec::new();
@@ -137,11 +142,14 @@ async fn frozen_40_query_retrieval_benchmark() {
         let hit=usize::from(rank.is_some()) as f64;
         recall+=hit; precision+=hit/ids.len().max(1) as f64;
         let reciprocal=rank.map(|r|1.0/(r+1) as f64).unwrap_or(0.0);
-        rr+=reciprocal;\n        let discounted_gain=rank.map(|r|1.0/((r+2) as f64).log2()).unwrap_or(0.0);\n        ndcg+=discounted_gain;
+        rr+=reciprocal;
+        let discounted_gain=rank.map(|r|1.0/((r+2) as f64).log2()).unwrap_or(0.0);
+        ndcg+=discounted_gain;
         for item in items {
             let statement=item["statement"].as_str().unwrap_or_default();
             if statement.contains("image-derived distractor")||statement.contains("retracted distractor"){exclusion_leaks+=1;}
-            let allowed = if label == "alpha" { &project_a_ids } else { &project_b_ids };\n            if item["id"].as_str().is_none_or(|id| !allowed.contains(id)) { scope_leaks+=1; }
+            let allowed = if label == "alpha" { &project_a_ids } else { &project_b_ids };
+            if item["id"].as_str().is_none_or(|id| !allowed.contains(id)) { scope_leaks+=1; }
         }
         latencies.push(ms);
         rows.push(json!({"task_id":task,"expected_unit_id":expected,"returned_unit_ids":ids,"rank":rank.map(|r|r+1),"latency_ms":ms,"truncated":body["truncated"]}));
