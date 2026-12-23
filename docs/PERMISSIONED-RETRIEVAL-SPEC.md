@@ -14,6 +14,10 @@
 > contradiction text); provenance and `source_count` only cover sources inside the
 > grant; re-approval starts a new quota window and never rewrites the audit log.
 >
+> **Deferred (owner decision, not blocking):** whether credentials should end when
+> the daemon restarts and after an idle timeout (recommended: end on restart, ~2h
+> idle). Until decided, credentials survive a restart until they expire (max 24h).
+>
 > **Not built yet / known limits** (do not assume these are covered):
 > - No desktop UI yet for approving pairings; the owner API exists, the React
 >   screen does not.
