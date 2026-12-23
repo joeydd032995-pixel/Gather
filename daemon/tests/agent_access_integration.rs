@@ -699,6 +699,42 @@ async fn review_regressions() {
         .iter()
         .any(|e| e["reason"] == "unknown_credential"));
 
+    // Missing and malformed authorization values are logged without storing
+    // the header or any token material.
+    let (missing_status, _) = req(&app, Method::GET, "/agent/v1/whoami", None, None).await;
+    assert_eq!(missing_status, StatusCode::UNAUTHORIZED);
+    let (malformed_status, _) =
+        req(&app, Method::GET, "/agent/v1/whoami", Some("not-an-agent-token"), None).await;
+    assert_eq!(malformed_status, StatusCode::UNAUTHORIZED);
+
+    // Invalid query inputs are also represented as denied audit events.
+    let (invalid_status, _) = req(
+        &app,
+        Method::POST,
+        "/agent/v1/context",
+        Some(&cred),
+        Some(json!({"query": "   "})),
+    )
+    .await;
+    assert_eq!(invalid_status, StatusCode::BAD_REQUEST);
+
+    let (_, expanded_log) = req(
+        &app,
+        Method::GET,
+        "/api/v1/agent-access/log",
+        Some(DESKTOP),
+        None,
+    )
+    .await;
+    let reasons: Vec<&str> = expanded_log["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["reason"].as_str())
+        .collect();
+    assert!(reasons.contains(&"missing_or_malformed_authorization"));
+    assert!(reasons.contains(&"invalid_query"));
+
     // Re-approval resets quotas without rewriting the audit history.
     for _ in 0..21 {
         ask(&app, &cred, &w).await;
