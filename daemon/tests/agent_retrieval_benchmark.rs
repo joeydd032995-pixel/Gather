@@ -137,7 +137,7 @@ async fn frozen_40_query_retrieval_benchmark() {
         let hit=usize::from(rank.is_some()) as f64;
         recall+=hit; precision+=hit/ids.len().max(1) as f64;
         let reciprocal=rank.map(|r|1.0/(r+1) as f64).unwrap_or(0.0);
-        rr+=reciprocal; ndcg+=reciprocal;
+        rr+=reciprocal;\n        let discounted_gain=rank.map(|r|1.0/((r+2) as f64).log2()).unwrap_or(0.0);\n        ndcg+=discounted_gain;
         for item in items {
             let statement=item["statement"].as_str().unwrap_or_default();
             if statement.contains("image-derived distractor")||statement.contains("retracted distractor"){exclusion_leaks+=1;}
