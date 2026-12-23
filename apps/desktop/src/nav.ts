@@ -7,6 +7,7 @@ import {
   Inbox,
   Layers,
   Library,
+  PlugZap,
   Sparkles,
   Settings,
   SlidersHorizontal,
@@ -25,6 +26,7 @@ export type Tab =
   | "photos"
   | "contradictions"
   | "entities"
+  | "agents"
   | "tuning"
   | "settings";
 
@@ -89,6 +91,12 @@ export const NAV: NavGroup[] = [
   {
     label: "System",
     items: [
+      {
+        id: "agents",
+        label: "Connected AI",
+        icon: PlugZap,
+        hint: "Approve and review read-only access for AI tools",
+      },
       { id: "tuning", label: "Tuning", icon: SlidersHorizontal, hint: "What Gather learned" },
       { id: "settings", label: "Settings", icon: Settings, hint: "Appearance, updates, memory" },
     ],

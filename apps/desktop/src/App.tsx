@@ -30,6 +30,7 @@ import Palette, { type Command } from "./Palette";
 import Photos from "./Photos";
 import ReviewTray from "./ReviewTray";
 import Settings from "./Settings";
+import ConnectedAI from "./ConnectedAI";
 import Tuning from "./Tuning";
 import { Button, Callout, SectionContext } from "./ui";
 import { DropOverlay, FallbackFolderInput, FallbackInput, UploadTray, useUploads } from "./uploads";
@@ -431,6 +432,7 @@ export default function App() {
             {tab === "photos" && <Photos />}
             {tab === "contradictions" && <Contradictions />}
             {tab === "entities" && <Entities />}
+            {tab === "agents" && <ConnectedAI />}
             {tab === "tuning" && <Tuning />}
             {tab === "settings" && <Settings theme={theme} onTheme={setTheme} />}
           </div>
