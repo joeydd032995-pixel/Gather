@@ -526,28 +526,64 @@ jobs:
   # ------------------------------------------------------------- release ----
   release:
     name: release artifacts
-    if: startsWith(github.ref, 'refs/tags/v')
+    # macOS is the only platform allowed to be missing, and only when GitHub
+    # never gave the job a runner (cancelled/skipped). A macOS build that ran
+    # and failed still blocks the release; so does any Linux or Windows gap.
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.build-daemon.result == 'success'
     needs: [build-daemon, build-desktop]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - name: desktop versions and release tag agree
         run: python3 scripts/check-release-version.py
-      - name: use curated release notes when available
-        id: release-notes
+      - name: macOS build may be missing only if it never ran
+        id: macos
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          notes="docs/releases/$GITHUB_REF_NAME.md"
-          if [ -f "$notes" ]; then
-            echo "path=$notes" >> "$GITHUB_OUTPUT"
-          fi
+          result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name == "build desktop (macos)")][0].conclusion // "absent"')
+          echo "macOS build conclusion: $result"
+          case "$result" in
+            success) echo "included=true" >> "$GITHUB_OUTPUT" ;;
+            cancelled|skipped|absent) echo "included=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::macOS build ended '$result'; fix it rather than shipping without it"; exit 1 ;;
+          esac
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
+      - name: required platforms are present
+        run: |
+          for a in gather-desktop-linux gather-desktop-windows gather-daemon-linux gather-daemon-windows; do
+            test -d "artifacts/$a" || { echo "::error::missing artifact $a"; exit 1; }
+          done
+          if [ "${{ steps.macos.outputs.included }}" = true ]; then
+            for a in gather-desktop-macos gather-daemon-macos; do
+              test -d "artifacts/$a" || { echo "::error::missing artifact $a"; exit 1; }
+            done
+          fi
+      - name: release notes (say so when macOS is missing)
+        id: release-notes
+        run: |
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          out="$RUNNER_TEMP/release-notes.md"
+          : > "$out"
+          if [ "${{ steps.macos.outputs.included }}" != true ]; then
+            {
+              echo "> **No macOS installer in this release.** GitHub had no macOS runner available"
+              echo "> when this version was built, so only Windows and Linux are attached. macOS"
+              echo "> users should wait for the next release."
+              echo
+            } >> "$out"
+          fi
+          if [ -f "$notes" ]; then cat "$notes" >> "$out"; fi
+          echo "path=$out" >> "$GITHUB_OUTPUT"
       - name: package standalone daemons
         run: |
           mkdir -p release
           for os in linux windows macos; do
             dir=artifacts/gather-daemon-$os
+            [ -d "$dir" ] || { echo "skipping $os (not built)"; continue; }
             if [ "$os" = windows ]; then
               (cd "$dir" && zip -q "$GITHUB_WORKSPACE/release/gather-daemon-$os-x86_64.zip" gather-daemon.exe)
             else

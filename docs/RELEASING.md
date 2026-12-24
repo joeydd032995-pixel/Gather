@@ -43,7 +43,10 @@ from source and the run takes around 45. Either is normal — `build-desktop`
 fails at 90 minutes, which is the hang guard. Verify that the release contains
 the Windows, macOS and Linux installers, standalone daemon archives and
 `SHA256SUMS`. `latest.json` is present only when updater signing is configured.
-Do not move or overwrite a published tag; investigate a failed run and rerun
+If GitHub never gives the macOS job a runner (the job shows *cancelled* with "not acquired by
+Runner of type hosted"), the release still publishes with the Windows and Linux installers and
+says so at the top of the notes. A macOS build that ran and *failed*, or any Windows or Linux
+gap, still stops the release. Do not move or overwrite a published tag; investigate a failed run and rerun
 after resolving its cause.
 
 ## What an installer contains
