@@ -869,6 +869,17 @@ async fn withdrawal_during_extraction_cannot_create_claims() {
         .execute(&state.pool)
         .await
         .unwrap();
+    // Sibling tests drain the whole shared queue, so one of them may legitimately
+    // extract this message before the retraction above lands. That is work done
+    // before withdrawal. What must hold is that nothing is added after it: the
+    // UPDATE and every extraction write lock the artifact row, so this count is
+    // stable from here on.
+    let before: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM atomic_unit_provenance WHERE artifact_id = $1")
+            .bind(artifact_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
     let units: Vec<_> = extract::rules::extract_units(&text)
         .into_iter()
         .map(|unit| (unit, "rule_based", None))
@@ -890,7 +901,7 @@ async fn withdrawal_during_extraction_cannot_create_claims() {
             .fetch_one(&state.pool)
             .await
             .unwrap();
-    assert_eq!(count, 0);
+    assert_eq!(count, before, "a withdrawn artifact gained claims");
 
     // Simple browser requests must be stopped before the mutation handler.
     for origin in ["https://untrusted.example", "null"] {
