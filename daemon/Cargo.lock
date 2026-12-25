@@ -1024,7 +1024,7 @@ dependencies = [
  "kamadak-exif",
  "keyring",
  "libc",
- "lopdf 0.46.0",
+ "lopdf 0.48.0",
  "metrics",
  "metrics-exporter-prometheus",
  "mime_guess",
@@ -1855,9 +1855,9 @@ dependencies = [
 
 [[package]]
 name = "lopdf"
-version = "0.46.0"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d43f64cb8c0d673ff84245a6de9e0172c0cc05dc5dd9d263660b5b4a02b6c4ae"
+checksum = "e32d92ba4102ffe82657c3a174078dac23c6ba3190357ff0dd4e8c10585a3328"
 dependencies = [
  "aes 0.9.1",
  "bitflags",
@@ -1873,7 +1873,6 @@ dependencies = [
  "log",
  "md-5 0.11.0",
  "nom",
- "rand 0.10.2",
  "rangemap",
  "rayon",
  "sha2 0.11.3",
